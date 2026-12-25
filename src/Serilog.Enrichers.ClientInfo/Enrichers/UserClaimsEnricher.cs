@@ -44,32 +44,36 @@ public class UserClaimsEnricher : ILogEventEnricher
             return;
         }
 
-        ClaimsPrincipal user = httpContext.User;
-        if (user == null || !user.Identity?.IsAuthenticated == true)
+        // HttpContext is not thread-safe, not even for reads, and is shared by everything logging within the same request.
+        lock (httpContext)
         {
-            return;
-        }
-
-        foreach (string claimName in _claimNames)
-        {
-            string itemKey = _claimItemKeys[claimName];
-
-            // Check if property already exists in HttpContext.Items
-            if (httpContext.Items.TryGetValue(itemKey, out object value) &&
-                value is LogEventProperty logEventProperty)
+            ClaimsPrincipal user = httpContext.User;
+            if (user == null || !user.Identity?.IsAuthenticated == true)
             {
-                logEvent.AddPropertyIfAbsent(logEventProperty);
-                continue;
+                return;
             }
 
-            // Get claim value (null if not found)
-            string claimValue = user.FindFirst(claimName)?.Value;
+            foreach (string claimName in _claimNames)
+            {
+                string itemKey = _claimItemKeys[claimName];
 
-            // Create log property with the claim name as the property name
-            LogEventProperty claimProperty = new(claimName, new ScalarValue(claimValue));
-            httpContext.Items.Add(itemKey, claimProperty);
+                // Check if property already exists in HttpContext.Items
+                if (httpContext.Items.TryGetValue(itemKey, out object value) &&
+                    value is LogEventProperty logEventProperty)
+                {
+                    logEvent.AddPropertyIfAbsent(logEventProperty);
+                    continue;
+                }
 
-            logEvent.AddPropertyIfAbsent(claimProperty);
+                // Get claim value (null if not found)
+                string claimValue = user.FindFirst(claimName)?.Value;
+
+                // Create log property with the claim name as the property name
+                LogEventProperty claimProperty = new(claimName, new ScalarValue(claimValue));
+                httpContext.Items.Add(itemKey, claimProperty);
+
+                logEvent.AddPropertyIfAbsent(claimProperty);
+            }
         }
     }
 }

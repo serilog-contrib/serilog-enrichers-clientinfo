@@ -42,39 +42,43 @@ public class CorrelationIdEnricher : ILogEventEnricher
         HttpContext httpContext = _contextAccessor.HttpContext;
         if (httpContext == null) return;
 
-        if (httpContext.Items.TryGetValue(CorrelationIdItemKey, out object value) &&
-            value is LogEventProperty logEventProperty)
+        // HttpContext is not thread-safe, not even for reads, and is shared by everything logging within the same request.
+        lock (httpContext)
         {
-            logEvent.AddPropertyIfAbsent(logEventProperty);
-
-            // Ensure the string value is also available if not already stored
-            if (!httpContext.Items.ContainsKey(Constants.CorrelationIdValueKey))
+            if (httpContext.Items.TryGetValue(CorrelationIdItemKey, out object value) &&
+                value is LogEventProperty logEventProperty)
             {
-                string correlationIdValue = ((ScalarValue)logEventProperty.Value).Value as string;
-                httpContext.Items.Add(Constants.CorrelationIdValueKey, correlationIdValue);
+                logEvent.AddPropertyIfAbsent(logEventProperty);
+
+                // Ensure the string value is also available if not already stored
+                if (!httpContext.Items.ContainsKey(Constants.CorrelationIdValueKey))
+                {
+                    string correlationIdValue = ((ScalarValue)logEventProperty.Value).Value as string;
+                    httpContext.Items.Add(Constants.CorrelationIdValueKey, correlationIdValue);
+                }
+
+                return;
             }
 
-            return;
+            StringValues requestHeader = httpContext.Request.Headers[_headerKey];
+            StringValues responseHeader = httpContext.Response.Headers[_headerKey];
+
+            string correlationId;
+
+            if (!string.IsNullOrWhiteSpace(requestHeader))
+                correlationId = requestHeader;
+            else if (!string.IsNullOrWhiteSpace(responseHeader))
+                correlationId = responseHeader;
+            else if (_addValueIfHeaderAbsence)
+                correlationId = Guid.NewGuid().ToString();
+            else
+                correlationId = null;
+
+            LogEventProperty correlationIdProperty = new(PropertyName, new ScalarValue(correlationId));
+            logEvent.AddOrUpdateProperty(correlationIdProperty);
+
+            httpContext.Items.Add(CorrelationIdItemKey, correlationIdProperty);
+            httpContext.Items.Add(Constants.CorrelationIdValueKey, correlationId);
         }
-
-        StringValues requestHeader = httpContext.Request.Headers[_headerKey];
-        StringValues responseHeader = httpContext.Response.Headers[_headerKey];
-
-        string correlationId;
-
-        if (!string.IsNullOrWhiteSpace(requestHeader))
-            correlationId = requestHeader;
-        else if (!string.IsNullOrWhiteSpace(responseHeader))
-            correlationId = responseHeader;
-        else if (_addValueIfHeaderAbsence)
-            correlationId = Guid.NewGuid().ToString();
-        else
-            correlationId = null;
-
-        LogEventProperty correlationIdProperty = new(PropertyName, new ScalarValue(correlationId));
-        logEvent.AddOrUpdateProperty(correlationIdProperty);
-
-        httpContext.Items.Add(CorrelationIdItemKey, correlationIdProperty);
-        httpContext.Items.Add(Constants.CorrelationIdValueKey, correlationId);
     }
 }

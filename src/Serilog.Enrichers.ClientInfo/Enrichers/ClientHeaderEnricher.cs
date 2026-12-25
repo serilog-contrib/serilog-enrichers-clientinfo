@@ -41,19 +41,23 @@ public class ClientHeaderEnricher : ILogEventEnricher
         HttpContext httpContext = _contextAccessor.HttpContext;
         if (httpContext == null) return;
 
-        if (httpContext.Items.TryGetValue(_clientHeaderItemKey, out object value) &&
-            value is LogEventProperty logEventProperty)
+        // HttpContext is not thread-safe, not even for reads, and is shared by everything logging within the same request.
+        lock (httpContext)
         {
-            logEvent.AddPropertyIfAbsent(logEventProperty);
-            return;
+            if (httpContext.Items.TryGetValue(_clientHeaderItemKey, out object value) &&
+                value is LogEventProperty logEventProperty)
+            {
+                logEvent.AddPropertyIfAbsent(logEventProperty);
+                return;
+            }
+
+            string headerValue = httpContext.Request.Headers[_headerKey].ToString();
+            headerValue = string.IsNullOrWhiteSpace(headerValue) ? null : headerValue;
+
+            LogEventProperty logProperty = new(_propertyName, new ScalarValue(headerValue));
+            httpContext.Items.Add(_clientHeaderItemKey, logProperty);
+
+            logEvent.AddPropertyIfAbsent(logProperty);
         }
-
-        string headerValue = httpContext.Request.Headers[_headerKey].ToString();
-        headerValue = string.IsNullOrWhiteSpace(headerValue) ? null : headerValue;
-
-        LogEventProperty logProperty = new(_propertyName, new ScalarValue(headerValue));
-        httpContext.Items.Add(_clientHeaderItemKey, logProperty);
-
-        logEvent.AddPropertyIfAbsent(logProperty);
     }
 }
