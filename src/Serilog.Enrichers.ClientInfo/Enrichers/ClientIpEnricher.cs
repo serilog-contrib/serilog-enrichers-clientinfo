@@ -61,28 +61,32 @@ public class ClientIpEnricher : ILogEventEnricher
         HttpContext httpContext = _contextAccessor.HttpContext;
         if (httpContext == null) return;
 
-        IPAddress remoteIpAddress = httpContext.Connection.RemoteIpAddress;
-        if (remoteIpAddress == null) return;
-
-        // Apply IP version filtering based on preference
-        IPAddress filteredIpAddress = ApplyIpVersionFilter(remoteIpAddress);
-        if (filteredIpAddress == null) return; // IP address was filtered out based on preference
-
-        string ipAddress = filteredIpAddress.ToString();
-
-        if (httpContext.Items.TryGetValue(IpAddressItemKey, out object value) &&
-            value is LogEventProperty logEventProperty)
+        // HttpContext is not thread-safe, not even for reads, and is shared by everything logging within the same request.
+        lock (httpContext)
         {
-            if (!((ScalarValue)logEventProperty.Value).Value!.ToString()!.Equals(ipAddress))
-                logEventProperty = new LogEventProperty(_ipAddressPropertyName, new ScalarValue(ipAddress));
+            IPAddress remoteIpAddress = httpContext.Connection.RemoteIpAddress;
+            if (remoteIpAddress == null) return;
 
-            logEvent.AddPropertyIfAbsent(logEventProperty);
-            return;
+            // Apply IP version filtering based on preference
+            IPAddress filteredIpAddress = ApplyIpVersionFilter(remoteIpAddress);
+            if (filteredIpAddress == null) return; // IP address was filtered out based on preference
+
+            string ipAddress = filteredIpAddress.ToString();
+
+            if (httpContext.Items.TryGetValue(IpAddressItemKey, out object value) &&
+                value is LogEventProperty logEventProperty)
+            {
+                if (!((ScalarValue)logEventProperty.Value).Value!.ToString()!.Equals(ipAddress))
+                    logEventProperty = new LogEventProperty(_ipAddressPropertyName, new ScalarValue(ipAddress));
+
+                logEvent.AddPropertyIfAbsent(logEventProperty);
+                return;
+            }
+
+            LogEventProperty ipAddressProperty = new(_ipAddressPropertyName, new ScalarValue(ipAddress));
+            httpContext.Items.Add(IpAddressItemKey, ipAddressProperty);
+            logEvent.AddPropertyIfAbsent(ipAddressProperty);
         }
-
-        LogEventProperty ipAddressProperty = new(_ipAddressPropertyName, new ScalarValue(ipAddress));
-        httpContext.Items.Add(IpAddressItemKey, ipAddressProperty);
-        logEvent.AddPropertyIfAbsent(ipAddressProperty);
     }
 
     /// <summary>
